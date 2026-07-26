@@ -1,0 +1,30 @@
+{
+  "name": "kkgt-telegram-catalogue",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:web": "npm --workspace @kkgt/web run dev",
+    "dev:bot": "npm --workspace @kkgt/bot run dev",
+    "setup:bot": "npm --workspace @kkgt/bot run setup",
+    "typecheck": "npm --workspaces run typecheck",
+    "lint": "node scripts/lint.mjs",
+    "test": "vitest run",
+    "test:catalogue": "vitest run apps/web/src/lib/catalogue/catalogue.test.ts apps/bot/src/services/product-documents.test.ts",
+    "build": "npm --workspaces run build",
+    "check:secrets": "node scripts/check-frontend-secrets.mjs",
+    "db:reset": "supabase db reset",
+    "db:start": "supabase start",
+    "db:stop": "supabase stop"
+  },
+  "devDependencies": {
+    "@types/node": "26.1.1",
+    "vitest": "4.1.10"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
