@@ -21,12 +21,27 @@ type DocumentRow = {
   } | null;
 };
 
+type ImageRow = {
+  id: string;
+  storage_path: string;
+  alt_text: string | null;
+  products: {
+    id: string;
+    is_public: boolean;
+    technical_review_status: string;
+    approved_by: string | null;
+    approved_at: string | null;
+    last_reviewed_at: string | null;
+    approved_source_document_id: string | null;
+  } | null;
+};
+
 export async function createPublicDocumentDownload(supabase: SupabaseClient, documentId: string, ttlSeconds: number) {
   const { data, error } = await supabase
     .from("product_documents")
     .select(`
       id, title, document_type, storage_path, review_status, approved_at, product_id,
-      products(id, is_public, technical_review_status, approved_by, approved_at, last_reviewed_at, approved_source_document_id)
+      products!product_documents_product_id_fkey(id, is_public, technical_review_status, approved_by, approved_at, last_reviewed_at, approved_source_document_id)
     `)
     .eq("id", documentId)
     .maybeSingle<DocumentRow>();
@@ -55,6 +70,42 @@ export function isDownloadable(document: DocumentRow): boolean {
       && document.approved_at
       && document.storage_path
       && product?.is_public
+      && product.technical_review_status === "approved"
+      && product.approved_by
+      && product.approved_at
+      && product.last_reviewed_at
+      && product.approved_source_document_id,
+  );
+}
+
+export async function createPublicImageDownload(supabase: SupabaseClient, imageId: string, ttlSeconds: number) {
+  const { data, error } = await supabase
+    .from("product_images")
+    .select(`
+      id, storage_path, alt_text,
+      products(id, is_public, technical_review_status, approved_by, approved_at, last_reviewed_at, approved_source_document_id)
+    `)
+    .eq("id", imageId)
+    .maybeSingle<ImageRow>();
+
+  if (error || !data || !isProductPublished(data.products) || !data.storage_path) throw new Error("not_found");
+
+  const { data: signed, error: signedError } = await supabase.storage
+    .from("product-images")
+    .createSignedUrl(data.storage_path, ttlSeconds);
+
+  if (signedError || !signed?.signedUrl) throw new Error("not_found");
+
+  return {
+    url: signed.signedUrl,
+    expiresAt: new Date(Date.now() + ttlSeconds * 1000).toISOString(),
+    altText: data.alt_text ?? undefined,
+  };
+}
+
+function isProductPublished(product: ImageRow["products"]) {
+  return Boolean(
+    product?.is_public
       && product.technical_review_status === "approved"
       && product.approved_by
       && product.approved_at

@@ -1,18 +1,25 @@
 import { normalizeLanguage, type LanguageCode } from "@kkgt/shared";
+import { getApprovedImageDownload } from "../api";
 import { publicSupabase } from "../supabase";
 import { trimSearch } from "./publication";
 import type { CatalogueFilters, ProductDocument, PublicCategory, PublicProductCard, PublicProductDetail } from "./types";
 
 export const cataloguePageSize = 12;
 
+export class CatalogueError extends Error {
+  constructor(public readonly code: "missing_frontend_configuration" | "supabase_api_unreachable" | "database_function_unavailable" | "access_denied" | "catalogue_error") {
+    super(code);
+  }
+}
+
 export async function listPublicCategories(language: LanguageCode): Promise<PublicCategory[]> {
-  if (!publicSupabase) throw new Error("configuration_error");
+  if (!publicSupabase) throw new CatalogueError("missing_frontend_configuration");
   const { data, error } = await publicSupabase
     .from("categories")
     .select("id, slug, sort_order, category_translations(language, name)")
     .eq("is_active", true)
     .order("sort_order", { ascending: true });
-  if (error) throw new Error("catalogue_error");
+  if (error) throw catalogueError(error);
 
   return (data ?? []).map((row: any) => ({
     id: row.id,
@@ -23,7 +30,7 @@ export async function listPublicCategories(language: LanguageCode): Promise<Publ
 }
 
 export async function listPublicProducts(filters: CatalogueFilters): Promise<{ products: PublicProductCard[]; total: number }> {
-  if (!publicSupabase) throw new Error("configuration_error");
+  if (!publicSupabase) throw new CatalogueError("missing_frontend_configuration");
   const { data, error } = await publicSupabase.rpc("search_public_products", {
     p_language: filters.language,
     p_query: trimSearch(filters.search) ?? null,
@@ -36,16 +43,18 @@ export async function listPublicProducts(filters: CatalogueFilters): Promise<{ p
     p_limit: filters.pageSize,
     p_offset: filters.page * filters.pageSize,
   });
-  if (error) throw new Error("catalogue_error");
+  if (error) throw catalogueError(error);
   const rows = (data ?? []) as any[];
+  const products = rows.map(mapCard);
+  await attachCardImages(products);
   return {
-    products: rows.map(mapCard),
+    products,
     total: Number(rows[0]?.total_count ?? 0),
   };
 }
 
 export async function getPublicProduct(slug: string, language: LanguageCode): Promise<PublicProductDetail | undefined> {
-  if (!publicSupabase) throw new Error("configuration_error");
+  if (!publicSupabase) throw new CatalogueError("missing_frontend_configuration");
   const { data, error } = await publicSupabase
     .from("products")
     .select(`
@@ -55,7 +64,7 @@ export async function getPublicProduct(slug: string, language: LanguageCode): Pr
       product_translations(language, name, product_purpose, application_timing, mixing_information, safety_information, ppe, storage, disposal),
       product_pack_sizes(id, pack_size, unit, is_active, sort_order),
       product_images(id, alt_text, is_primary, sort_order),
-      product_documents(id, document_type, title, source_name, review_status, approved_at),
+      product_documents!product_documents_product_id_fkey(id, document_type, title, source_name, review_status, approved_at),
       product_approved_uses(
         id, target_type, application_rate, application_timing, mixing_information,
         pre_harvest_interval, re_entry_interval, safety_information, review_status,
@@ -69,10 +78,11 @@ export async function getPublicProduct(slug: string, language: LanguageCode): Pr
     .eq("is_public", true)
     .eq("technical_review_status", "approved")
     .maybeSingle();
-  if (error) throw new Error("catalogue_error");
+  if (error) throw catalogueError(error);
   if (!data) return undefined;
 
   const card = mapDetail(data as any, language);
+  await attachDetailImages(card);
   const related = await listPublicProducts({
     language,
     categorySlug: card.categorySlug,
@@ -85,13 +95,13 @@ export async function getPublicProduct(slug: string, language: LanguageCode): Pr
 }
 
 export async function listPublicContacts() {
-  if (!publicSupabase) throw new Error("configuration_error");
+  if (!publicSupabase) throw new CatalogueError("missing_frontend_configuration");
   const { data, error } = await publicSupabase
     .from("contacts")
     .select("label, contact_type, value")
     .eq("is_public", true)
     .order("sort_order", { ascending: true });
-  if (error) throw new Error("catalogue_error");
+  if (error) throw catalogueError(error);
   return data ?? [];
 }
 
@@ -102,6 +112,7 @@ function mapCard(row: any): PublicProductCard {
     name: row.name,
     categorySlug: row.category_slug,
     categoryName: row.category_name,
+    description: row.description ?? undefined,
     activeIngredient: row.active_ingredient ?? undefined,
     formulation: row.formulation ?? undefined,
     availability: row.availability,
@@ -130,6 +141,7 @@ function mapDetail(row: any, language: LanguageCode): PublicProductDetail {
     name: chosen?.name ?? row.name,
     categorySlug: category?.slug ?? "",
     categoryName: pickTranslation(category?.category_translations, language) ?? category?.slug ?? "",
+    description: chosen?.productPurpose ?? row.product_purpose ?? undefined,
     activeIngredient: row.active_ingredient ?? undefined,
     formulation: row.formulation ?? undefined,
     availability: row.availability,
@@ -139,6 +151,10 @@ function mapDetail(row: any, language: LanguageCode): PublicProductDetail {
     productPurpose: chosen?.productPurpose ?? row.product_purpose ?? undefined,
     translations,
     packSizes: (row.product_pack_sizes ?? []).filter((pack: any) => pack.is_active).sort(bySort).map((pack: any) => `${pack.pack_size} ${pack.unit}`),
+    packSizeOptions: (row.product_pack_sizes ?? []).filter((pack: any) => pack.is_active).sort(bySort).map((pack: any) => ({
+      id: pack.id,
+      label: `${pack.pack_size} ${pack.unit}`,
+    })),
     images: (row.product_images ?? []).sort(bySort).map((image: any) => ({
       id: image.id,
       altText: image.alt_text ?? undefined,
@@ -184,4 +200,51 @@ function pickName(row: any, language: LanguageCode): string | undefined {
 
 function bySort(left: any, right: any) {
   return (left.sort_order ?? 0) - (right.sort_order ?? 0);
+}
+
+async function attachCardImages(products: PublicProductCard[]) {
+  if (!products.length || !publicSupabase) return;
+  const { data } = await publicSupabase
+    .from("product_images")
+    .select("id, product_id, alt_text, is_primary, sort_order")
+    .in("product_id", products.map((product) => product.id))
+    .order("sort_order", { ascending: true });
+  const byProduct = new Map<string, any>();
+  for (const image of data ?? []) {
+    if (!byProduct.has(image.product_id) || image.is_primary) byProduct.set(image.product_id, image);
+  }
+  await Promise.all(products.map(async (product) => {
+    const image = byProduct.get(product.id);
+    if (!image) return;
+    try {
+      const signed = await getApprovedImageDownload(image.id);
+      product.imageUrl = signed.url;
+      product.imageAltText = signed.altText ?? image.alt_text ?? product.name;
+    } catch {
+      // Product images are optional; text catalogue data should still render.
+    }
+  }));
+}
+
+async function attachDetailImages(product: PublicProductDetail) {
+  await Promise.all(product.images.map(async (image) => {
+    try {
+      const signed = await getApprovedImageDownload(image.id);
+      image.url = signed.url;
+    } catch {
+      // Optional image preview.
+    }
+  }));
+  const primary = product.images.find((image) => image.isPrimary && image.url) ?? product.images.find((image) => image.url);
+  product.imageUrl = primary?.url;
+  product.imageAltText = primary?.altText ?? product.name;
+}
+
+function catalogueError(error: any) {
+  const message = String(error?.message ?? "");
+  const code = String(error?.code ?? "");
+  if (code === "42883" || message.includes("search_public_products")) return new CatalogueError("database_function_unavailable");
+  if (code === "42501" || message.toLowerCase().includes("permission")) return new CatalogueError("access_denied");
+  if (message.toLowerCase().includes("failed to fetch") || message.toLowerCase().includes("network")) return new CatalogueError("supabase_api_unreachable");
+  return new CatalogueError("catalogue_error");
 }

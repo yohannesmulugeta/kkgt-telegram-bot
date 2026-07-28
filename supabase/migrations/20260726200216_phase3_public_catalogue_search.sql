@@ -5,6 +5,8 @@ create index product_translations_name_idx on public.product_translations (langu
 create index category_translations_name_idx on public.category_translations (language, name);
 create index product_documents_public_idx on public.product_documents (product_id, review_status, document_type);
 
+drop function if exists public.search_public_products(public.language_code, text, text, uuid, public.target_type, text, public.availability_status, text, integer, integer);
+
 create or replace function public.search_public_products(
   p_language public.language_code default 'en',
   p_query text default null,
@@ -23,6 +25,7 @@ returns table (
   name text,
   category_slug text,
   category_name text,
+  description text,
   active_ingredient text,
   formulation text,
   availability public.availability_status,
@@ -48,6 +51,7 @@ as $$
       coalesce(pt_lang.name, pt_en.name, p.name) as name,
       c.slug as category_slug,
       coalesce(ct_lang.name, ct_en.name, c.slug) as category_name,
+      coalesce(pt_lang.product_purpose, pt_en.product_purpose, p.product_purpose) as description,
       p.active_ingredient,
       p.formulation,
       p.availability,
@@ -131,6 +135,7 @@ as $$
     counted.name,
     counted.category_slug,
     counted.category_name,
+    counted.description,
     counted.active_ingredient,
     counted.formulation,
     counted.availability,
@@ -142,7 +147,7 @@ as $$
     counted.total_count
   from counted
   left join public.product_pack_sizes pps on pps.product_id = counted.id and pps.is_active
-  group by counted.id, counted.slug, counted.name, counted.category_slug, counted.category_name,
+  group by counted.id, counted.slug, counted.name, counted.category_slug, counted.category_name, counted.description,
     counted.active_ingredient, counted.formulation, counted.availability, counted.last_reviewed_at,
     counted.total_count, counted.sort_order, counted.created_at
   order by

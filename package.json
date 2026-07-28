@@ -9,12 +9,18 @@
   "scripts": {
     "dev:web": "npm --workspace @kkgt/web run dev",
     "dev:bot": "npm --workspace @kkgt/bot run dev",
+    "dev:all": "node scripts/dev-all.mjs",
+    "dev:telegram": "node scripts/dev-telegram.mjs",
+    "doctor": "node scripts/doctor.mjs",
+    "health": "node scripts/health.mjs",
     "setup:bot": "npm --workspace @kkgt/bot run setup",
     "typecheck": "npm --workspaces run typecheck",
     "lint": "node scripts/lint.mjs",
     "test": "vitest run",
     "test:catalogue": "vitest run apps/web/src/lib/catalogue/catalogue.test.ts apps/bot/src/services/product-documents.test.ts",
+    "test:phase4": "vitest run packages/shared/src/requests.test.ts apps/bot/src/services/customer-requests.test.ts",
     "build": "npm --workspaces run build",
+    "build:vercel": "npm --workspace @kkgt/web run build && node scripts/build-vercel-api.mjs",
     "check:secrets": "node scripts/check-frontend-secrets.mjs",
     "db:reset": "supabase db reset",
     "db:start": "supabase start",
@@ -22,6 +28,7 @@
   },
   "devDependencies": {
     "@types/node": "26.1.1",
+    "esbuild": "0.28.1",
     "vitest": "4.1.10"
   },
   "engines": {

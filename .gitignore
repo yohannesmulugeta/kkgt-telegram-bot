@@ -5,3 +5,9 @@ dist/
 .env.*
 !.env.example
 .supabase/
+api/*.js
+api/*.cjs
+.playwright-cli/
+output/
+
+.vercel

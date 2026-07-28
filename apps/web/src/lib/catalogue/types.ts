@@ -30,11 +30,14 @@ export type PublicProductCard = {
   name: string;
   categorySlug: string;
   categoryName: string;
+  description?: string;
   activeIngredient?: string;
   formulation?: string;
   availability: Availability;
   lastReviewedAt?: string;
   packSizes: string[];
+  imageUrl?: string;
+  imageAltText?: string;
 };
 
 export type PublicProductDetail = PublicProductCard & {
@@ -46,6 +49,12 @@ export type PublicProductDetail = PublicProductCard & {
   documents: ProductDocument[];
   approvedUses: ApprovedUse[];
   relatedProducts: PublicProductCard[];
+  packSizeOptions: PackSizeOption[];
+};
+
+export type PackSizeOption = {
+  id: string;
+  label: string;
 };
 
 export type ProductTranslation = {
@@ -65,6 +74,7 @@ export type ProductImage = {
   altText?: string;
   isPrimary: boolean;
   sortOrder: number;
+  url?: string;
 };
 
 export type ProductDocument = {
@@ -87,4 +97,3 @@ export type ApprovedUse = {
   reEntryInterval?: string;
   safetyInformation?: string;
 };
-
